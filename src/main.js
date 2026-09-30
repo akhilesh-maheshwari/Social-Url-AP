@@ -330,7 +330,7 @@ try {
   let batchJobs = await getNextBatchJobs();
 
   let retryCount    = 0;
-  const MAX_RETRIES = 23;
+  const MAX_RETRIES = 30;
 
   while (!batchJobs || batchJobs.length === 0) {
     retryCount++;
