@@ -290,7 +290,9 @@ try {
   let totalFreeUsed      = 0;
   let totalRowsDelivered = 0;
 
+  let lastReplyDone = false;
   const getNextBatchJobs = async () => {
+    lastReplyDone = false;
     try {
       const wf2Res = await fetch(
         'https://frontend.boomerangserver.co.in/webhook/universal_batch_process',
@@ -320,6 +322,7 @@ try {
       console.log('n8n step 2 response:', wf2Text);
       if (!wf2Text || wf2Text.trim() === '') return null;
       const wf2Data = JSON.parse(wf2Text);
+      lastReplyDone = wf2Data.status === 'Completed';
       return wf2Data.batchJobs || null;
     } catch (err) {
       console.log('❌ No response, please try again.');
@@ -330,12 +333,12 @@ try {
   let batchJobs = await getNextBatchJobs();
 
   let retryCount    = 0;
-  const MAX_RETRIES = 30;
+  const MAX_RETRIES = 90; // 90 x 2 min = 3 h
 
-  while (!batchJobs || batchJobs.length === 0) {
+  while ((!batchJobs || batchJobs.length === 0) && !lastReplyDone) {
     retryCount++;
     if (retryCount > MAX_RETRIES) {
-      throw new Error(`No batch slots available after ${MAX_RETRIES} retries (45 min). Please try again later.`);
+      throw new Error(`No batch slots available after ${MAX_RETRIES} retries (3 hours). Please try again later.`);
     }
     console.log(`⏳ No slots available (backend full). Waiting 2 mins before retry ${retryCount}/${MAX_RETRIES}...`);
     await new Promise(r => setTimeout(r, 2 * 60 * 1000));
@@ -357,7 +360,7 @@ try {
         const { request_id, driveInputLink, batch_number } = job;
         console.log(`  ⏳ Batch ${batch_number} — Polling status (request_id: ${request_id})...`);
 
-        const maxAttempts  = 15;
+        const maxAttempts  = 40; // 40 x 3 min = 2 h
         const pollInterval = 180000;
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -599,7 +602,16 @@ try {
     console.log(`\n⏳ Checking for next pending batch...`);
     batchJobs = await getNextBatchJobs();
 
+    let slotWaits = 0;
+    while ((!batchJobs || batchJobs.length === 0) && !lastReplyDone && slotWaits < MAX_RETRIES) {
+      slotWaits++;
+      console.log(`⏳ Remaining batches are waiting for a free slot (backend full). Waiting 2 mins before retry ${slotWaits}/${MAX_RETRIES}...`);
+      await new Promise(r => setTimeout(r, 2 * 60 * 1000));
+      batchJobs = await getNextBatchJobs();
+    }
+
     if (!batchJobs || batchJobs.length === 0) {
+      if (!lastReplyDone) console.log(`⚠️ No free slot for the remaining batches after ${MAX_RETRIES} retries (3 hours). Stopping.`);
       console.log('✅ No more pending batches — all done!');
       break;
     }
