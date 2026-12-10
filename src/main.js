@@ -128,17 +128,27 @@ try {
   // ──────────────────────────────
   const fetchAndPushDriveData = async (outputLink, batch_number) => {
     try {
+      // Output links come as Google Drive links or, since Dec 2026, as direct CSV links on downloads.theboomerang.co.
+      let csvUrl;
       const fileIdMatch = outputLink.match(/\/d\/([a-zA-Z0-9-_]+)/);
-      if (!fileIdMatch) {
-        console.log(`  ⚠️ Batch ${batch_number} — Could not extract file ID from Drive link.`);
+      if (/^https:\/\/downloads\.theboomerang\.co\//.test(outputLink)) {
+        csvUrl = outputLink;
+        console.log(`  📥 Batch ${batch_number} — Fetching CSV from Boomerang downloads...`);
+      } else if (fileIdMatch) {
+        csvUrl = `https://drive.google.com/uc?export=download&id=${fileIdMatch[1]}`;
+        console.log(`  📥 Batch ${batch_number} — Fetching CSV from Drive...`);
+      } else {
+        console.log(`  ⚠️ Batch ${batch_number} — Could not read the output link (neither Drive nor Boomerang downloads).`);
         return 0;
       }
-      const fileId = fileIdMatch[1];
-      const csvUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
 
-      console.log(`  📥 Batch ${batch_number} — Fetching CSV from Drive...`);
       const csvRes  = await fetch(csvUrl, { signal: AbortSignal.timeout(60000) });
-      const csvText = await csvRes.text();
+      if (!csvRes.ok) {
+        console.log(`  ⚠️ Batch ${batch_number} — Output file download failed (HTTP ${csvRes.status}).`);
+        return 0;
+      }
+      let csvText = await csvRes.text();
+      if (csvText.charCodeAt(0) === 0xFEFF) csvText = csvText.slice(1); // byte-order mark at the start of the file
 
       const parseCSV = (text) => {
         const rows    = [];
@@ -179,7 +189,9 @@ try {
         return rows;
       };
 
-      const rows    = parseCSV(csvText);
+      let rows      = parseCSV(csvText);
+      // Boomerang download files start with a one-cell help banner above the real header row: skip such leading rows.
+      while (rows.length > 1 && rows[0].filter(f => f !== '').length <= 1) rows = rows.slice(1);
       const headers = rows[0];
       const data    = rows.slice(1);
 
