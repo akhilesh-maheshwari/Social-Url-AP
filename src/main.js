@@ -344,6 +344,21 @@ try {
 
   let batchJobs = await getNextBatchJobs();
 
+  // 16 Dec 2026: while the run waits for a free place it says so clearly, in the log and in the run's status line. On 15 Dec runs were
+  // stopped by hand after a few minutes while the log said "No slots available (backend full)", which reads like a failure.
+  const queueNote = async (waits, remaining) => {
+    const mins = waits * 2;
+    const msg = (remaining ? 'Your remaining batches are' : 'Your run is')
+      + ` in the queue: all places for this service are busy right now (waited ${mins} min so far). `
+      + (remaining ? 'They start by themselves' : 'It starts by itself') + ' as soon as a place is free (the run waits up to 3 hours). '
+      + 'Please keep this run open: stopping it loses the results.';
+    console.log(`⏳ ${msg}`);
+    try { await Actor.setStatusMessage(msg); } catch (e) { /* the status line is optional */ }
+  };
+  const placeNote = async (remaining) => {
+    try { await Actor.setStatusMessage(remaining ? 'Got a free place: processing the remaining batches.' : 'Got a free place: processing your profiles.'); } catch (e) { /* optional */ }
+  };
+
   let retryCount    = 0;
   const MAX_RETRIES = 90; // 90 x 2 min = 3 h
 
@@ -352,10 +367,11 @@ try {
     if (retryCount > MAX_RETRIES) {
       throw new Error(`No batch slots available after ${MAX_RETRIES} retries (3 hours). Please try again later.`);
     }
-    console.log(`⏳ No slots available (backend full). Waiting 2 mins before retry ${retryCount}/${MAX_RETRIES}...`);
+    await queueNote(retryCount - 1, false);
     await new Promise(r => setTimeout(r, 2 * 60 * 1000));
     batchJobs = await getNextBatchJobs();
   }
+  if (retryCount > 0 && batchJobs && batchJobs.length > 0) await placeNote(false);
 
   while (batchJobs && batchJobs.length > 0) {
 
@@ -617,10 +633,12 @@ try {
     let slotWaits = 0;
     while ((!batchJobs || batchJobs.length === 0) && !lastReplyDone && slotWaits < MAX_RETRIES) {
       slotWaits++;
-      console.log(`⏳ Remaining batches are waiting for a free slot (backend full). Waiting 2 mins before retry ${slotWaits}/${MAX_RETRIES}...`);
+      await queueNote(slotWaits - 1, true);
       await new Promise(r => setTimeout(r, 2 * 60 * 1000));
       batchJobs = await getNextBatchJobs();
     }
+
+    if (slotWaits > 0 && batchJobs && batchJobs.length > 0) await placeNote(true);
 
     if (!batchJobs || batchJobs.length === 0) {
       if (!lastReplyDone) console.log(`⚠️ No free slot for the remaining batches after ${MAX_RETRIES} retries (3 hours). Stopping.`);
