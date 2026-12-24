@@ -142,7 +142,24 @@ try {
         return 0;
       }
 
-      const csvRes  = await fetch(csvUrl, { signal: AbortSignal.timeout(60000) });
+      // The file can be "not found" for a short time after the order finishes: try again before giving up.
+      const MAX_FILE_TRIES = 10; // 10 tries, 30 s apart
+      let csvRes = null;
+      for (let fileTry = 1; fileTry <= MAX_FILE_TRIES; fileTry++) {
+        let problem = '';
+        try {
+          csvRes = await fetch(csvUrl, { signal: AbortSignal.timeout(60000) });
+          if (csvRes.ok || ![404, 408, 425, 429, 500, 502, 503, 504].includes(csvRes.status)) break;
+          problem = `HTTP ${csvRes.status}`;
+        } catch (fetchErr) {
+          if (fileTry === MAX_FILE_TRIES) throw fetchErr;
+          problem = fetchErr.message;
+        }
+        if (fileTry < MAX_FILE_TRIES) {
+          console.log(`  ⏳ Batch ${batch_number} — Output file not ready (${problem}), try ${fileTry}/${MAX_FILE_TRIES}. Waiting 30 s...`);
+          await new Promise(r => setTimeout(r, 30000));
+        }
+      }
       if (!csvRes.ok) {
         console.log(`  ⚠️ Batch ${batch_number} — Output file download failed (HTTP ${csvRes.status}).`);
         return 0;
