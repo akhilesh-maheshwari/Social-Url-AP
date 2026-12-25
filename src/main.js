@@ -434,8 +434,10 @@ try {
             );
             const statusText = await statusRes.text();
 
-            if (statusText.includes('<html>') || statusText.includes('504')) {
-              console.log(`  ⚠️ Batch ${batch_number} — 504, retrying (${attempt}/${maxAttempts})...`);
+            // A gateway problem is known by the HTTP status or an HTML page. Never search the text for "504":
+            // order numbers and file links can contain it.
+            if ([502, 503, 504].includes(statusRes.status) || statusText.includes('<html>')) {
+              console.log(`  ⚠️ Batch ${batch_number} — Server busy (HTTP ${statusRes.status}), retrying (${attempt}/${maxAttempts})...`);
               await new Promise(r => setTimeout(r, pollInterval));
               continue;
             }
